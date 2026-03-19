@@ -41,7 +41,7 @@ function injectStyles() {
 
     /* Landing */
     .landing { position: relative; width: 100%; height: 100vh; display: flex; flex-direction: column;
-      justify-content: center; align-items: center; overflow: hidden; }
+      justify-content: center; align-items: center; overflow: hidden; cursor: pointer; }
     .landing-text { position: relative; z-index: 1; text-align: center; }
     .landing-title {
       font-family: 'Press Start 2P', 'Silkscreen', monospace;
@@ -55,6 +55,7 @@ function injectStyles() {
       font-family: 'SF Mono', 'Fira Code', monospace;
       font-size: 16px; color: rgba(200, 200, 200, 0.5); margin-top: 60px;
       letter-spacing: 0.2em; animation: pulse 3s ease-in-out infinite;
+      user-select: none;
     }
     @keyframes pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 0.85; } }
 
@@ -154,10 +155,20 @@ async function main() {
     }
 
     switch (screen) {
-      case 'LANDING':
-        showLanding(app);
+      case 'LANDING': {
+        const handleEnter = () => {
+          const people = sortByFrequency(loadPeople());
+          if (people.length > 0) {
+            router.setScreen('PERSON_SELECT');
+            render();
+          } else {
+            router.transition('ENTER');
+          }
+        };
+        showLanding(app, handleEnter);
         galaxyRef = createGalaxy(app.querySelector('.landing')!);
         break;
+      }
       case 'PERSON_SELECT':
         showPersonSelect(app, sortByFrequency(loadPeople()));
         break;
@@ -270,7 +281,7 @@ async function main() {
 // ---------------------------------------------------------------------------
 // Landing screen
 // ---------------------------------------------------------------------------
-function showLanding(app: HTMLElement) {
+function showLanding(app: HTMLElement, onEnter: () => void) {
   app.innerHTML = `
     <div class="landing">
       <div class="landing-text">
@@ -280,6 +291,16 @@ function showLanding(app: HTMLElement) {
       </div>
     </div>
   `;
+
+  // Add tap/click support for mobile
+  const landing = app.querySelector('.landing');
+  if (landing) {
+    landing.addEventListener('click', onEnter);
+    landing.addEventListener('touchstart', (e) => {
+      e.preventDefault(); // Prevent double-firing on some devices
+      onEnter();
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
