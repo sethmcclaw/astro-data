@@ -3,12 +3,12 @@
 // Single source of truth. Screens read from here, never own persistent data.
 
 import type { Person, ChartData } from '../engine/types';
-import type { TransitData } from '../engine/transits';
+import type { TransitDataWithDates } from '../engine/transits';
 
 export interface AppState {
   activePerson: Person | null;
   chartData: ChartData | null;
-  transitData: TransitData | null;
+  transitData: TransitDataWithDates | null;
   transitDate: string;       // "YYYY-MM-DD", defaults to today
   navCursor: number;         // index of selected option in bottom bar or people list
 }

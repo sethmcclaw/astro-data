@@ -2,13 +2,13 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { initEphemeris } from '../engine/ephemeris';
 import { createPerson, calculateChart } from '../engine/chart';
-import { calculateTransits } from '../engine/transits';
+import { calculateTransitsWithDates } from '../engine/transits';
 import { renderTransitHeader, renderTransitList, renderTransitPlanets } from './transit';
 import type { BirthData, GeocodingResult, ChartData } from '../engine/types';
-import type { TransitData } from '../engine/transits';
+import type { TransitDataWithDates } from '../engine/transits';
 
 let chart: ChartData;
-let transits: TransitData;
+let transits: TransitDataWithDates;
 
 beforeAll(async () => {
   await initEphemeris();
@@ -16,7 +16,7 @@ beforeAll(async () => {
   const geo: GeocodingResult = { lat: 48.4, lon: 9.98, ianaTimezone: 'UTC', city: 'Ulm', country: 'Germany' };
   const person = createPerson(birth, geo, 'Albert Einstein');
   chart = calculateChart(person);
-  transits = calculateTransits('2026-03-19', chart);
+  transits = calculateTransitsWithDates('2026-03-19', chart);
 });
 
 describe('renderTransitHeader', () => {

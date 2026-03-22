@@ -3,7 +3,7 @@
 // Pure function: TransitData + ChartData in, formatted string out.
 
 import type { ChartData } from '../engine/types';
-import type { TransitData } from '../engine/transits';
+import type { TransitDataWithDates } from '../engine/transits';
 import { getTransitText } from '../data/interpretations';
 // Aspect type symbols (same as tables.ts)
 const ASPECT_SYMBOLS: Record<string, string> = {
@@ -15,8 +15,15 @@ const ASPECT_SYMBOLS: Record<string, string> = {
   opposition: '\u260D',
 };
 
+// Format a YYYY-MM-DD date as "Mar 15" style
+function formatShortDate(dateStr: string): string {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const [, m, d] = dateStr.split('-');
+  return `${months[parseInt(m) - 1]} ${parseInt(d)}`;
+}
+
 // Render the transit header
-export function renderTransitHeader(chartData: ChartData, transitData: TransitData): string {
+export function renderTransitHeader(chartData: ChartData, transitData: TransitDataWithDates): string {
   const lines: string[] = [];
   lines.push(`This is ${chartData.person.name} - Transits`);
   lines.push(`Date: ${transitData.date}`);
@@ -24,7 +31,7 @@ export function renderTransitHeader(chartData: ChartData, transitData: TransitDa
 }
 
 // Render the transit aspect list with interpretations
-export function renderTransitList(transitData: TransitData): string {
+export function renderTransitList(transitData: TransitDataWithDates): string {
   const lines: string[] = [];
   lines.push('Active Transits');
   lines.push('');
@@ -48,20 +55,22 @@ export function renderTransitList(transitData: TransitData): string {
   return lines.join('\n');
 }
 
-// Render transit list as HTML (with word wrapping)
-export function renderTransitListHtml(transitData: TransitData): string {
-  if (transitData.transitAspects.length === 0) {
+// Render transit list as HTML (with word wrapping and date legends)
+export function renderTransitListHtml(transitData: TransitDataWithDates): string {
+  if (transitData.transitAspectsWithDates.length === 0) {
     return '<div style="color:#555;font-size:13px">No active transit aspects for this date.</div>';
   }
 
   let html = '';
-  for (const a of transitData.transitAspects) {
+  for (const a of transitData.transitAspectsWithDates) {
     const sym = ASPECT_SYMBOLS[a.type] ?? ' ';
     const typeName = a.type.charAt(0).toUpperCase() + a.type.slice(1);
     const interp = getTransitText(a.planet1, a.planet2, a.type);
+    const dateRange = `${formatShortDate(a.startDate)} \u2013 ${formatShortDate(a.endDate)}`;
 
     html += `<div class="transit-entry">`;
     html += `<div class="transit-entry-header">Transit ${a.planet1} ${sym} ${typeName} Natal ${a.planet2} <span style="color:#444">(${a.orb.toFixed(1)}\u00B0)</span></div>`;
+    html += `<div class="transit-date-range">${dateRange}</div>`;
     html += `<div class="transit-entry-text">${interp}</div>`;
     html += `</div>`;
   }
@@ -70,7 +79,7 @@ export function renderTransitListHtml(transitData: TransitData): string {
 }
 
 // Render transit planet positions summary
-export function renderTransitPlanets(transitData: TransitData): string {
+export function renderTransitPlanets(transitData: TransitDataWithDates): string {
   const lines: string[] = [];
   lines.push('Current Planet Positions');
   lines.push('');

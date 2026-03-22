@@ -12,6 +12,15 @@ export interface TransitData {
   transitAspects: Aspect[]; // aspects between transit planets and natal planets
 }
 
+export interface TransitAspectWithDates extends Aspect {
+  startDate: string; // "YYYY-MM-DD" when the aspect first came within orb
+  endDate: string;   // "YYYY-MM-DD" when the aspect leaves orb
+}
+
+export interface TransitDataWithDates extends TransitData {
+  transitAspectsWithDates: TransitAspectWithDates[];
+}
+
 // Calculate transit planet positions for a given date.
 // Returns positions at noon UTC for the given date.
 export function calcTransitPlanets(date: string): Omit<PlanetPosition, 'house'>[] {
@@ -75,5 +84,122 @@ export function calculateTransits(date: string, natalChart: ChartData): TransitD
     date,
     transitPlanets,
     transitAspects,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Date-range scanning
+// ---------------------------------------------------------------------------
+
+// Planets that move fast enough to warrant daily steps. Slow planets use 2-day steps.
+const FAST_PLANETS = new Set<PlanetName>(['Sun', 'Moon', 'Mercury', 'Venus', 'Mars']);
+const LUMINARIES_SET = new Set<PlanetName>(['Sun', 'Moon']);
+
+// Step size in days for a given transit planet.
+function stepDays(planet: PlanetName): number {
+  return FAST_PLANETS.has(planet) ? 1 : 2;
+}
+
+// Add N days to a YYYY-MM-DD date string. Returns a new YYYY-MM-DD string.
+function addDays(date: string, days: number): string {
+  const d = new Date(date + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+// Check whether a transit planet at the given longitude is within orb of a
+// natal planet longitude for the given aspect type.
+function isWithinOrb(
+  transitLongitude: number,
+  natalLongitude: number,
+  aspectType: AspectType,
+  transitPlanetName: PlanetName,
+  natalPlanetName: PlanetName,
+): boolean {
+  let diff = Math.abs(transitLongitude - natalLongitude);
+  if (diff > 180) diff = 360 - diff;
+
+  const idealAngle = ASPECT_ANGLES[aspectType];
+  const orb = Math.abs(diff - idealAngle);
+  const base = BASE_ORBS[aspectType];
+  const bonus = (LUMINARIES_SET.has(transitPlanetName) || LUMINARIES_SET.has(natalPlanetName))
+    ? LUMINARY_BONUS
+    : 0;
+
+  return orb <= base + bonus;
+}
+
+// Get the longitude of a specific planet on a given date (noon UTC).
+function getTransitLongitude(planet: PlanetName, date: string): number | null {
+  const jd = calcJulianDay(date, '12:00', 'UTC');
+  const positions = calcPlanets(jd);
+  const pos = positions.find(p => p.planet === planet);
+  return pos ? pos.longitude : null;
+}
+
+/**
+ * Given a known-active transit aspect on referenceDate, scan backward and
+ * forward to find the full date window during which it stays within orb.
+ *
+ * Caps search at 90 days in each direction to prevent runaway loops.
+ */
+export function findTransitDateRange(
+  transitPlanet: PlanetName,
+  natalPlanet: PlanetName,
+  aspectType: AspectType,
+  referenceDate: string,
+  natalChart: ChartData,
+): { startDate: string; endDate: string } {
+  const MAX_DAYS = 90;
+  const step = stepDays(transitPlanet);
+
+  // Natal planet longitude is fixed (birth chart).
+  const natalPos = natalChart.planets.find(p => p.planet === natalPlanet);
+  const natalLongitude = natalPos ? natalPos.longitude : 0;
+
+  // Scan backward to find startDate.
+  let startDate = referenceDate;
+  for (let i = step; i <= MAX_DAYS; i += step) {
+    const candidate = addDays(referenceDate, -i);
+    const lon = getTransitLongitude(transitPlanet, candidate);
+    if (lon === null) break;
+    if (!isWithinOrb(lon, natalLongitude, aspectType, transitPlanet, natalPlanet)) break;
+    startDate = candidate;
+  }
+
+  // Scan forward to find endDate.
+  let endDate = referenceDate;
+  for (let i = step; i <= MAX_DAYS; i += step) {
+    const candidate = addDays(referenceDate, i);
+    const lon = getTransitLongitude(transitPlanet, candidate);
+    if (lon === null) break;
+    if (!isWithinOrb(lon, natalLongitude, aspectType, transitPlanet, natalPlanet)) break;
+    endDate = candidate;
+  }
+
+  return { startDate, endDate };
+}
+
+/**
+ * Full transit calculation with date ranges attached to each aspect.
+ * Calls calculateTransits() then enriches each aspect with startDate/endDate.
+ */
+export function calculateTransitsWithDates(date: string, natalChart: ChartData): TransitDataWithDates {
+  const transitData = calculateTransits(date, natalChart);
+
+  const transitAspectsWithDates: TransitAspectWithDates[] = transitData.transitAspects.map(aspect => {
+    const { startDate, endDate } = findTransitDateRange(
+      aspect.planet1,
+      aspect.planet2,
+      aspect.type,
+      date,
+      natalChart,
+    );
+    return { ...aspect, startDate, endDate };
+  });
+
+  return {
+    ...transitData,
+    transitAspectsWithDates,
   };
 }

@@ -4,7 +4,7 @@
 
 import { initEphemeris } from './engine/ephemeris';
 import { calculateChart } from './engine/chart';
-import { calculateTransits } from './engine/transits';
+import { calculateTransitsWithDates } from './engine/transits';
 import { Router } from './router';
 import { getState, setState } from './store/state';
 import { loadPeople, bumpUsage, sortByFrequency, pruneStale, deletePerson } from './store/persistence';
@@ -21,6 +21,9 @@ import { longitudeToSign } from './engine/houses';
 // Accent color used across landing and chart
 const ACCENT = '#6ea8fe';
 // const ACCENT_DIM = 'rgba(110, 168, 254, 0.6)';
+
+// Module-level router reference so screen functions can trigger navigation
+let _router: Router | null = null;
 
 // ---------------------------------------------------------------------------
 // Global styles
@@ -117,7 +120,51 @@ function injectStyles() {
     .transit-screen pre { white-space: pre; font-family: inherit; font-size: 12px; color: #999; line-height: 1.5; }
     .transit-entry { margin-bottom: 20px; }
     .transit-entry-header { color: #aaa; font-size: 13px; font-weight: 600; }
+    .transit-date-range { color: #555; font-size: 11px; margin-top: 3px; letter-spacing: 0.05em; }
     .transit-entry-text { color: #777; font-size: 12px; line-height: 1.6; margin-top: 4px; word-wrap: break-word; white-space: normal; }
+
+    /* Mobile hidden input for onboarding */
+    .mobile-input { position: absolute; opacity: 0; pointer-events: none; width: 1px; height: 1px; top: 0; left: 0; }
+
+    /* Touch targets */
+    .nav-bar span, .person-item, .person-new { touch-action: manipulation; }
+
+    /* Responsive: mobile */
+    @media (max-width: 768px) {
+      .chart-screen {
+        flex-direction: column;
+        padding: 16px;
+        align-items: flex-start;
+        justify-content: flex-start;
+        padding-bottom: 80px;
+      }
+      .chart-wheel {
+        margin-right: 0;
+        margin-bottom: 24px;
+        width: 100%;
+        justify-content: center;
+      }
+      .chart-panels {
+        max-width: 100%;
+        width: 100%;
+      }
+      .transit-screen {
+        padding: 16px 16px;
+        max-width: 100%;
+      }
+      .transit-screen pre { white-space: pre-wrap; }
+      .interp-screen {
+        padding: 16px;
+        max-width: 100%;
+      }
+      .person-select { padding: 20px; }
+      .nav-bar {
+        gap: 12px;
+        padding: 12px 16px;
+        flex-wrap: wrap;
+      }
+      .nav-bar kbd { display: none; }
+    }
   `;
   document.head.appendChild(style);
 }
@@ -137,6 +184,7 @@ async function main() {
   pruneStale();
 
   const router = new Router();
+  _router = router;
   let galaxyRef: { destroy: () => void } | null = null;
   let onboardingFlow: OnboardingFlow | null = null;
 
@@ -244,7 +292,7 @@ async function main() {
       case 'CHART':
         if (e.key === 't' || e.key === 'T') {
           if (state.chartData) {
-            const transits = calculateTransits(state.transitDate, state.chartData);
+            const transits = calculateTransitsWithDates(state.transitDate, state.chartData);
             setState({ transitData: transits });
           }
           router.transition('SEE_TRANSITS');
@@ -304,7 +352,7 @@ function showPersonSelect(app: HTMLElement, people: Person[]) {
   people.forEach((p, i) => {
     const active = i === state.navCursor ? ' active' : '';
     const views = p.usageCount > 0 ? `<span class="views">${p.usageCount} views</span>` : '';
-    items += `<div class="person-item${active}">${i + 1}. ${p.name} &mdash; ${p.birthCity}${views}</div>`;
+    items += `<div class="person-item${active}" data-person-index="${i}">${i + 1}. ${p.name} &mdash; ${p.birthCity}${views}</div>`;
   });
   const newActive = people.length === state.navCursor ? ' active' : '';
 
@@ -312,10 +360,23 @@ function showPersonSelect(app: HTMLElement, people: Person[]) {
     <div class="person-select">
       <h2>Select a person</h2>
       ${items}
-      <div class="person-new${newActive}">+ New person</div>
+      <div class="person-new${newActive}" id="person-new-btn">+ New person</div>
       <div class="person-hint">Arrow keys to navigate, Enter to select, D to delete</div>
     </div>
   `;
+
+  // Click handlers for person items
+  app.querySelectorAll<HTMLElement>('.person-item').forEach((el, i) => {
+    el.addEventListener('click', () => {
+      setState({ navCursor: i });
+      selectPerson(people[i], _router!);
+    });
+  });
+
+  // Click handler for new person
+  document.getElementById('person-new-btn')?.addEventListener('click', () => {
+    if (_router) _router.transition('NEW_PERSON');
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -364,23 +425,38 @@ function showChart(app: HTMLElement, chartData: ChartData) {
       </div>
     </div>
     <div class="nav-bar">
-      <span><kbd>T</kbd> Transits</span>
-      <span><kbd>I</kbd> Interpretations</span>
-      <span><kbd>N</kbd> New person</span>
-      <span><kbd>Q</kbd> Exit</span>
+      <span id="nav-t"><kbd>T</kbd> Transits</span>
+      <span id="nav-i"><kbd>I</kbd> Interpretations</span>
+      <span id="nav-n"><kbd>N</kbd> New person</span>
+      <span id="nav-q"><kbd>Q</kbd> Exit</span>
     </div>
   `;
 
-  // Mount canvas wheel
+  // Mount canvas wheel - responsive size
   const container = document.getElementById('wheel-container')!;
-  const wheelCanvas = renderWheelCanvas(chartData, 520);
+  const wheelSize = Math.min(520, window.innerWidth - 40);
+  const wheelCanvas = renderWheelCanvas(chartData, wheelSize);
   container.appendChild(wheelCanvas);
+
+  // Nav bar click handlers
+  document.getElementById('nav-t')?.addEventListener('click', () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 't' }));
+  });
+  document.getElementById('nav-i')?.addEventListener('click', () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'i' }));
+  });
+  document.getElementById('nav-n')?.addEventListener('click', () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n' }));
+  });
+  document.getElementById('nav-q')?.addEventListener('click', () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'q' }));
+  });
 }
 
 // ---------------------------------------------------------------------------
 // Transit screen
 // ---------------------------------------------------------------------------
-function showTransit(app: HTMLElement, chartData: ChartData, transitData: import('./engine/transits').TransitData) {
+function showTransit(app: HTMLElement, chartData: ChartData, transitData: import('./engine/transits').TransitDataWithDates) {
   const positions = renderTransitPlanets(transitData);
   const transitHtml = renderTransitListHtml(transitData);
 
@@ -398,10 +474,17 @@ function showTransit(app: HTMLElement, chartData: ChartData, transitData: import
       </div>
     </div>
     <div class="nav-bar">
-      <span><kbd>B</kbd> Back to chart</span>
-      <span><kbd>Q</kbd> Exit</span>
+      <span id="nav-b"><kbd>B</kbd> Back to chart</span>
+      <span id="nav-q"><kbd>Q</kbd> Exit</span>
     </div>
   `;
+
+  document.getElementById('nav-b')?.addEventListener('click', () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'b' }));
+  });
+  document.getElementById('nav-q')?.addEventListener('click', () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'q' }));
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -439,10 +522,17 @@ function showInterpretations(app: HTMLElement, chartData: ChartData) {
       </div>
     </div>
     <div class="nav-bar">
-      <span><kbd>B</kbd> Back to chart</span>
-      <span><kbd>Q</kbd> Exit</span>
+      <span id="nav-b"><kbd>B</kbd> Back to chart</span>
+      <span id="nav-q"><kbd>Q</kbd> Exit</span>
     </div>
   `;
+
+  document.getElementById('nav-b')?.addEventListener('click', () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'b' }));
+  });
+  document.getElementById('nav-q')?.addEventListener('click', () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'q' }));
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -455,8 +545,61 @@ function showOnboarding(app: HTMLElement, flow: OnboardingFlow) {
       <h2>New person</h2>
       <pre style="font-family:inherit;font-size:14px;color:#aaa;line-height:2">${content}</pre>
       <div class="person-hint" style="margin-top:32px">Esc to cancel</div>
+      <input id="mobile-onboarding-input" class="mobile-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
     </div>
   `;
+
+  // Focus the hidden input so mobile keyboards appear when tapping the screen
+  const mobileInput = document.getElementById('mobile-onboarding-input') as HTMLInputElement | null;
+  if (mobileInput) {
+    // Make it focusable but visually hidden
+    mobileInput.style.position = 'fixed';
+    mobileInput.style.top = '0';
+    mobileInput.style.left = '0';
+    mobileInput.style.opacity = '0';
+    mobileInput.style.width = '1px';
+    mobileInput.style.height = '1px';
+    mobileInput.style.pointerEvents = 'none';
+
+    // Tap anywhere on the onboarding screen to focus input (show keyboard)
+    app.querySelector('.person-select')?.addEventListener('click', () => {
+      mobileInput.focus();
+    });
+
+    // Forward keydown events (handles Enter, Backspace, Escape, printable chars)
+    mobileInput.addEventListener('keydown', (e) => {
+      // Prevent double-handling with the global listener by stopping propagation
+      // then re-dispatching on document specifically for the ONBOARDING case
+      if (e.key === 'Enter' || e.key === 'Backspace' || e.key === 'Escape') {
+        e.preventDefault();
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, bubbles: true }));
+      }
+    });
+
+    // Handle text input for printable characters via input event
+    // This is more reliable on mobile than keydown for character keys
+    let lastInputValue = '';
+    mobileInput.addEventListener('input', () => {
+      const current = mobileInput.value;
+      if (current.length > lastInputValue.length) {
+        // Characters were added
+        const added = current.slice(lastInputValue.length);
+        for (const char of added) {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: char, bubbles: true }));
+        }
+      } else if (current.length < lastInputValue.length) {
+        // Characters were deleted (backspace on mobile)
+        const deleted = lastInputValue.length - current.length;
+        for (let i = 0; i < deleted; i++) {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
+        }
+      }
+      lastInputValue = current;
+      // Clear the input value so it stays empty (we manage state in the flow)
+      mobileInput.value = '';
+      lastInputValue = '';
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
