@@ -6,6 +6,7 @@ import { createPerson } from '../engine/chart';
 import { resolveLocation } from '../geocoding/geocode';
 import { addPerson } from '../store/persistence';
 import type { BirthData, GeocodingResult, Person } from '../engine/types';
+import { escapeHtml } from './mobile';
 
 type Step = 'name' | 'date' | 'time' | 'city' | 'country' | 'geocoding' | 'done' | 'error';
 
@@ -48,16 +49,13 @@ export class OnboardingFlow {
     if (step === 'geocoding' || step === 'done') return false;
 
     if (e.key === 'Escape') {
-      this.onCancel();
+      this.cancel();
       return true;
     }
 
     if (step === 'error') {
       if (e.key === 'Enter') {
-        // Retry from city step
-        this.state.step = 'city';
-        this.state.inputBuffer = '';
-        this.state.error = '';
+        this.retryFromError();
       }
       return true;
     }
@@ -81,7 +79,11 @@ export class OnboardingFlow {
     return false;
   }
 
-  private submit() {
+  setInput(value: string) {
+    this.state.inputBuffer = value;
+  }
+
+  submit() {
     const value = this.state.inputBuffer.trim();
 
     switch (this.state.step) {
@@ -94,7 +96,6 @@ export class OnboardingFlow {
 
       case 'date': {
         if (!value) return;
-        // Parse DD/MM/YYYY or YYYY-MM-DD
         const parsed = this.parseDate(value);
         if (!parsed) {
           this.state.error = 'Use DD/MM/YYYY format';
@@ -108,7 +109,6 @@ export class OnboardingFlow {
 
       case 'time':
         if (!value) {
-          // Unknown birth time
           this.state.time = '';
           this.state.inputBuffer = '';
           this.state.step = 'city';
@@ -136,15 +136,30 @@ export class OnboardingFlow {
         this.state.country = value;
         this.state.inputBuffer = '';
         this.state.step = 'geocoding';
-        this.geocodeAndCreate();
+        void this.geocodeAndCreate();
         break;
+
+      case 'error':
+      case 'geocoding':
+      case 'done':
+        return;
     }
 
     this.state.error = '';
   }
 
+  retryFromError() {
+    if (this.state.step !== 'error') return;
+    this.state.step = 'city';
+    this.state.inputBuffer = '';
+    this.state.error = '';
+  }
+
+  cancel() {
+    this.onCancel();
+  }
+
   private parseDate(input: string): string | null {
-    // Accept DD/MM/YYYY
     const slashMatch = input.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
     if (slashMatch) {
       const [, d, m, y] = slashMatch;
@@ -152,7 +167,7 @@ export class OnboardingFlow {
       const month = m.padStart(2, '0');
       return `${y}-${month}-${day}`;
     }
-    // Accept YYYY-MM-DD
+
     const isoMatch = input.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
     if (isoMatch) {
       const [, y, m, d] = isoMatch;
@@ -179,7 +194,6 @@ export class OnboardingFlow {
       if (response.result) {
         geo = response.result;
       } else if (response.candidates && response.candidates.length > 0) {
-        // Use first candidate for now
         geo = response.candidates[0];
       } else {
         this.state.step = 'error';
@@ -206,7 +220,11 @@ export class OnboardingFlow {
     }
   }
 
-  render(): string {
+  render(mode: 'terminal' | 'html' = 'terminal'): string {
+    return mode === 'html' ? this.renderHtml() : this.renderTerminal();
+  }
+
+  private renderTerminal(): string {
     const lines: string[] = [];
     const cursor = '\u2588'; // █ block cursor
 
@@ -229,7 +247,6 @@ export class OnboardingFlow {
 
     if (lines.length > 0) lines.push('');
 
-    // Show current prompt
     switch (this.state.step) {
       case 'name':
         lines.push(`  What's your name?`);
@@ -268,5 +285,86 @@ export class OnboardingFlow {
     }
 
     return lines.join('\n');
+  }
+
+  private renderHtml(): string {
+    const completed: string[] = [];
+    if (this.state.name) completed.push(`<div><span class="onboarding-label">name</span>${escapeHtml(this.state.name)}</div>`);
+    if (this.state.date) completed.push(`<div><span class="onboarding-label">birth date</span>${escapeHtml(this.state.date)}</div>`);
+    if (this.state.step !== 'name' && this.state.step !== 'date' && this.state.date) {
+      completed.push(`<div><span class="onboarding-label">birth time</span>${escapeHtml(this.state.time || 'unknown')}</div>`);
+    }
+    if (this.state.city) completed.push(`<div><span class="onboarding-label">city</span>${escapeHtml(this.state.city)}</div>`);
+    if (this.state.country) completed.push(`<div><span class="onboarding-label">country</span>${escapeHtml(this.state.country)}</div>`);
+
+    const step = this.state.step;
+    const isInputStep = step === 'name' || step === 'date' || step === 'time' || step === 'city' || step === 'country';
+    const promptMap: Record<Exclude<Step, 'geocoding' | 'done' | 'error'>, string> = {
+      name: "What's your name?",
+      date: 'Birth date',
+      time: 'Birth time',
+      city: 'Birth city',
+      country: 'Country',
+    };
+    const placeholderMap: Record<Exclude<Step, 'geocoding' | 'done' | 'error'>, string> = {
+      name: 'Eugenia',
+      date: 'DD/MM/YYYY',
+      time: 'HH:MM',
+      city: 'Buenos Aires',
+      country: 'Argentina',
+    };
+    const inputModeMap: Record<Exclude<Step, 'geocoding' | 'done' | 'error'>, string> = {
+      name: 'text',
+      date: 'numeric',
+      time: 'numeric',
+      city: 'text',
+      country: 'text',
+    };
+
+    const prompt = step === 'error'
+      ? 'Could not look up that city. Try again.'
+      : step === 'geocoding'
+        ? `Looking up ${escapeHtml(this.state.city)}, ${escapeHtml(this.state.country)}...`
+        : step === 'done'
+          ? 'Chart ready.'
+          : promptMap[step as Exclude<Step, 'geocoding' | 'done' | 'error'>];
+
+    const help = step === 'time'
+      ? 'Leave blank if you do not know the exact time.'
+      : step === 'error'
+        ? 'Tap Try again to go back to the city step.'
+        : '';
+
+    const actionLabel = step === 'error' ? 'Try again' : 'Continue';
+
+    return `
+      <form class="onboarding-form" novalidate>
+        <div class="onboarding-summary">
+          ${completed.join('')}
+        </div>
+
+        <div class="onboarding-prompt">${prompt}</div>
+        ${help ? `<div class="onboarding-help">${help}</div>` : ''}
+
+        ${isInputStep ? `
+          <input
+            class="onboarding-input"
+            type="text"
+            inputmode="${inputModeMap[step as Exclude<Step, 'geocoding' | 'done' | 'error'>]}"
+            autocomplete="off"
+            autocapitalize="words"
+            spellcheck="false"
+            placeholder="${placeholderMap[step as Exclude<Step, 'geocoding' | 'done' | 'error'>]}"
+            value="${escapeHtml(this.state.inputBuffer)}"
+          />
+        ` : ''}
+
+        <div class="onboarding-actions">
+          <button class="ui-btn primary" type="submit" data-action="${step === 'error' ? 'retry' : 'continue'}">${actionLabel}</button>
+          <button class="ui-btn ghost" type="button" data-action="cancel">Cancel</button>
+          ${step === 'time' ? `<button class="ui-btn ghost" type="button" data-action="skip-time">Skip time</button>` : ''}
+        </div>
+      </form>
+    `;
   }
 }
